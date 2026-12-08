@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Backend (FastAPI)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "main:app",
+        "--reload",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000"
+      ],
+      "cwd": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/backend",
+      "python": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/backend/.venv/bin/python",
+      "justMyCode": true
+    }
+  ]
+}

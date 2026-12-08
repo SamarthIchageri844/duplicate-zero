@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Backend (FastAPI)",
+      "type": "shell",
+      "command": "./.venv/bin/uvicorn main:app --reload --reload-exclude 'venv/*' --reload-exclude '.venv/*' --host 0.0.0.0 --port 8000",
+      "options": {
+        "cwd": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/backend"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "duplicatezero-servers"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Frontend (React + Vite)",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/frontend"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "duplicatezero-servers"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Start DuplicateZero (Backend + Frontend)",
+      "dependsOn": [
+        "Start Backend (FastAPI)",
+        "Start Frontend (React + Vite)"
+      ],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Backend Tests (pytest)",
+      "type": "shell",
+      "command": "./.venv/bin/pytest -v test_backend.py",
+      "options": {
+        "cwd": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/backend"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    }
+  ]
+}

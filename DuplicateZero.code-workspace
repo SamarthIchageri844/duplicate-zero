@@ -1,0 +1,22 @@
+{
+  "folders": [
+    {
+      "name": "Frontend (React + Vite)",
+      "path": "frontend"
+    },
+    {
+      "name": "Backend (Python + FastAPI)",
+      "path": "backend"
+    },
+    {
+      "name": "Project Root & Docs",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "python.defaultInterpreterPath": "/Users/arpithaudoji/Desktop/Smart_AI_Photo_Cleaner/backend/.venv/bin/python",
+    "python.terminal.activateEnvironment": true,
+    "liveServer.settings.multiRootWorkspaceName": "Frontend (React + Vite)",
+    "liveServer.settings.port": 5501
+  }
+}
