@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from "react";
-import { CheckSquare, Trash2, Upload, CheckCircle2, Sparkles } from "lucide-react";
+import {
+  CheckSquare,
+  Trash2,
+  Upload,
+  CheckCircle2,
+  Sparkles,
+  Laptop,
+  Smartphone,
+  XCircle,
+} from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import PageFooterNav from "../components/PageFooterNav";
 import PhotoCard from "../components/PhotoCard";
@@ -9,6 +18,8 @@ export default function SmartSelectionPage({
   session,
   selectedIds,
   onFindPhotosToClean,
+  onSelectBySource,
+  onDeselectAll,
   onKeepPhoto,
   onSelectForDeletion,
   onComparePhoto,
@@ -69,6 +80,16 @@ export default function SmartSelectionPage({
   const selectedPhotos = session.photos.filter((p) => selectedIds.includes(p.id));
   const selectedBytes = selectedPhotos.reduce((sum, p) => sum + p.size_bytes, 0);
 
+  const laptopCount = session.photos.filter(
+    (p) => !p.source_type?.startsWith("phone_")
+  ).length;
+  const androidCount = session.photos.filter(
+    (p) => p.source_type === "phone_android"
+  ).length;
+  const iphoneCount = session.photos.filter(
+    (p) => p.source_type === "phone_iphone"
+  ).length;
+
   const tabs = [
     { id: "recommended", label: "Recommended to Clean" },
     { id: "exact", label: "Exact Copies" },
@@ -114,6 +135,52 @@ export default function SmartSelectionPage({
         >
           <Trash2 className="h-5 w-5" />
           CLEAN {selectedIds.length} SELECTED ({formatBytes(selectedBytes)})
+        </button>
+      </div>
+
+      {/* Source-Aware Selection Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E9E4D5] bg-[#FAF8F1] px-5 py-3.5 dark:border-[#343B31] dark:bg-[#252A23]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-xs font-extrabold text-[#252A23]/70 dark:text-[#A8B69A]">
+            Select by Source:
+          </span>
+          <button
+            type="button"
+            disabled={laptopCount === 0}
+            onClick={() => onSelectBySource?.("laptop")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E9E4D5] bg-white px-3.5 py-2 text-xs font-extrabold text-[#35452D] transition hover:bg-[#E9E4D5]/60 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#3A4336] dark:bg-[#1E231C] dark:text-[#A8B69A]"
+          >
+            <Laptop className="h-3.5 w-3.5" />
+            Select All Laptop ({laptopCount})
+          </button>
+          <button
+            type="button"
+            disabled={androidCount === 0}
+            onClick={() => onSelectBySource?.("phone_android")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            Select All Android ({androidCount})
+          </button>
+          <button
+            type="button"
+            disabled={iphoneCount === 0}
+            onClick={() => onSelectBySource?.("phone_iphone")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-extrabold text-sky-900 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            Select All iPhone ({iphoneCount})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={selectedIds.length === 0}
+          onClick={() => onDeselectAll?.()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E9E4D5] bg-white px-3.5 py-2 text-xs font-extrabold text-[#252A23] transition hover:bg-[#E9E4D5] disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#3A4336] dark:bg-[#1E231C] dark:text-[#F7F5EC]"
+        >
+          <XCircle className="h-3.5 w-3.5" />
+          Deselect All
         </button>
       </div>
 

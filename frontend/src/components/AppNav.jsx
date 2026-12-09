@@ -16,6 +16,8 @@ import {
   Menu,
   X,
   ShieldCheck,
+  LayoutDashboard,
+  LogOut,
 } from "lucide-react";
 import logoUrl from "../assets/logo.svg";
 
@@ -51,6 +53,8 @@ export default function AppNav({
   onCloseMobile,
   backendOnline,
   onRecheckBackend,
+  adminProfile,
+  onLogout,
 }) {
   return (
     <>
@@ -156,6 +160,22 @@ export default function AppNav({
               Everything runs safely on your computer. Nothing is ever deleted without asking you first.
             </p>
           </div>
+
+          {adminProfile && onLogout && (
+            <button
+              type="button"
+              onClick={() => {
+                onLogout();
+                onCloseMobile();
+              }}
+              className="flex w-full items-center justify-between rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span className="truncate">Logout ({adminProfile.username || "admin"})</span>
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

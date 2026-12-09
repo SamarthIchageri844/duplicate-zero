@@ -19,35 +19,55 @@ import PageFooterNav from "../components/PageFooterNav";
 import { getImageUrl } from "../api";
 
 export default function ConnectPhonePage({
-  pairing,
+  pairings = {},
+  queuedLaptopCount = 0,
   pairError,
   onCreatePairing,
   onRefreshPairing,
   onDisconnectPairing,
   onStartPhoneSmartScan,
+  onStartCombinedScan,
   isCreatingPair,
   isScanning,
   onBack,
   onNotify,
 }) {
+  const androidPairing = pairings?.android || null;
+  const iphonePairing = pairings?.iphone || null;
+
   const [selectedDevice, setSelectedDevice] = useState(
-    pairing?.device_type || null
+    androidPairing ? "android" : iphonePairing ? "iphone" : null
   );
   const [copied, setCopied] = useState(false);
 
-  // Poll every 2.5s while a pairing session is active so phone uploads appear immediately on laptop
+  const pairing =
+    selectedDevice === "iphone"
+      ? iphonePairing
+      : selectedDevice === "android"
+      ? androidPairing
+      : androidPairing || iphonePairing || null;
+
+  // Poll every 2.5s for any active Android and/or iPhone pairings so uploads stay live
   useEffect(() => {
-    if (!pairing?.token) return;
+    const activeTokens = [androidPairing?.token, iphonePairing?.token].filter(Boolean);
+    if (activeTokens.length === 0) return;
     const timer = setInterval(() => {
-      onRefreshPairing(pairing.token);
+      activeTokens.forEach((tk) => onRefreshPairing(tk));
     }, 2500);
     return () => clearInterval(timer);
-  }, [pairing?.token, onRefreshPairing]);
+  }, [androidPairing?.token, iphonePairing?.token, onRefreshPairing]);
 
   const handleChooseDevice = async (device) => {
     setSelectedDevice(device);
-    await onCreatePairing(device);
+    const existing = device === "iphone" ? iphonePairing : androidPairing;
+    if (!existing) {
+      await onCreatePairing(device);
+    }
   };
+
+  const totalSyncedCount =
+    (androidPairing?.photo_count || 0) + (iphonePairing?.photo_count || 0);
+  const hasAnyScanSources = queuedLaptopCount > 0 || totalSyncedCount > 0;
 
   const handleCopyUrl = async () => {
     if (!pairing?.pairing_url) return;
@@ -107,7 +127,14 @@ export default function ConnectPhonePage({
               <Smartphone className="h-7 w-7" />
             </div>
             <div>
-              <span className="block text-lg font-extrabold">Connect Android</span>
+              <span className="flex flex-wrap items-center gap-2 text-lg font-extrabold">
+                Connect Android
+                {androidPairing && (
+                  <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-extrabold">
+                    Paired • {androidPairing.photo_count} photo(s)
+                  </span>
+                )}
+              </span>
               <span className="text-xs opacity-80">
                 Select photos from Android Gallery in Chrome
               </span>
@@ -136,7 +163,14 @@ export default function ConnectPhonePage({
               <Smartphone className="h-7 w-7" />
             </div>
             <div>
-              <span className="block text-lg font-extrabold">Connect iPhone</span>
+              <span className="flex flex-wrap items-center gap-2 text-lg font-extrabold">
+                Connect iPhone
+                {iphonePairing && (
+                  <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-extrabold">
+                    Paired • {iphonePairing.photo_count} photo(s)
+                  </span>
+                )}
+              </span>
               <span className="text-xs opacity-80">
                 Pick from Apple Photos in Safari (JPG, PNG, HEIC)
               </span>
@@ -144,6 +178,35 @@ export default function ConnectPhonePage({
           </div>
         </button>
       </div>
+
+      {/* Multi-Source Sync Overview Banner when combining Laptop + Android + iPhone */}
+      {hasAnyScanSources && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A8B69A] bg-[#FAF8F1] px-5 py-3.5 text-xs dark:border-[#3A4336] dark:bg-[#252A23]">
+          <div className="flex flex-wrap items-center gap-2 font-bold text-[#252A23] dark:text-[#F7F5EC]">
+            <span>Ready to Scan Together:</span>
+            <span className="rounded-full bg-[#E9E4D5] px-2.5 py-0.5 text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]">
+              Laptop: {queuedLaptopCount}
+            </span>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
+              Android: {androidPairing?.photo_count || 0}
+            </span>
+            <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-sky-900 dark:bg-sky-950/50 dark:text-sky-200">
+              iPhone: {iphonePairing?.photo_count || 0}
+            </span>
+          </div>
+          {onStartCombinedScan && (
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={onStartCombinedScan}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#35452D] px-4 py-2 text-xs font-extrabold text-[#F7F5EC] shadow-xs transition hover:bg-[#2A3723] disabled:opacity-45 dark:bg-[#A8B69A] dark:text-[#252A23]"
+            >
+              <ScanLine className="h-3.5 w-3.5" />
+              {isScanning ? "SCANNING..." : "SCAN ALL SOURCES TOGETHER"}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Loading QR state */}
       {isCreatingPair && (
@@ -216,6 +279,17 @@ export default function ConnectPhonePage({
               Secure link expires in ~{expiresMinutes} min • Wi-Fi IP: {pairing.lan_ip}
             </p>
 
+            {pairing.pairing_code && (
+              <div className="mt-3 w-full rounded-2xl border border-[#E9E4D5] bg-[#FAF8F1] px-4 py-2.5 dark:border-[#343B31] dark:bg-[#1E231C]">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#252A23]/60 dark:text-[#A8B69A]">
+                  Companion App Pairing Code
+                </span>
+                <span className="mt-0.5 block font-mono text-xl font-extrabold tracking-[0.25em] text-[#35452D] dark:text-[#F7F5EC]">
+                  {pairing.pairing_code}
+                </span>
+              </div>
+            )}
+
             <div className="mt-4 flex w-full flex-col gap-2">
               <button
                 type="button"
@@ -281,9 +355,11 @@ export default function ConnectPhonePage({
               <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-[#F7F5EC] p-3.5 text-xs text-[#252A23]/75 dark:bg-[#1E231C] dark:text-[#E9E4D5]/75">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#35452D] dark:text-[#A8B69A]" />
                 <span>
-                  {isIphone
-                    ? "Privacy note: Safari does not allow websites to access your whole iPhone photo library automatically. You stay in control and choose only the photos you want to share. Photos are never deleted from your iPhone."
-                    : "Privacy note: Photos transfer directly over your home Wi-Fi to this laptop and never touch any external cloud. Original photos on your Android phone are never deleted."}
+                  {pairing.supports_remote_delete
+                    ? "Authorized Companion Connected: Two-way deletion is enabled via native MediaStore/PhotoKit permissions."
+                    : isIphone
+                    ? "Browser Mode (Transfer Only): Safari lets you pick photos safely, and does not allow websites to delete originals from Apple Photos directly without the iOS PhotoKit companion."
+                    : "Browser Mode (Transfer Only): Chrome transfers copies safely over Wi-Fi, and does not allow websites to delete originals from Android MediaStore directly without the Android companion or authorized USB."}
                 </span>
               </div>
             </div>
@@ -298,7 +374,11 @@ export default function ConnectPhonePage({
                       Synced from Phone: {pairing.photo_count} photo(s)
                     </h3>
                     <p className="text-xs text-[#252A23]/65 dark:text-[#A8B69A]">
-                      Total size: {pairing.total_size_formatted} • Updates automatically
+                      Total size: {pairing.total_size_formatted} • Mode:{" "}
+                      {pairing.supports_remote_delete ? "Two-Way Sync" : "Browser Copy"}
+                      {pairing.skipped_tombstoned > 0
+                        ? ` • ${pairing.skipped_tombstoned} deleted photo(s) skipped`
+                        : ""}
                     </p>
                   </div>
                 </div>
@@ -332,13 +412,45 @@ export default function ConnectPhonePage({
                         className="h-24 w-full object-cover"
                       />
                       <div className="p-2">
+                        <div className="mb-1 flex items-center justify-between gap-1">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                              photo.source_type === "phone_iphone"
+                                ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                            }`}
+                          >
+                            {photo.source_type === "phone_iphone" ? "iPhone" : "Android"}
+                          </span>
+                          <span className="text-[10px] text-[#252A23]/60 dark:text-[#A8B69A]">
+                            {photo.size_formatted}
+                          </span>
+                        </div>
                         <p className="truncate text-[11px] font-bold">{photo.filename}</p>
-                        <p className="text-[10px] text-[#252A23]/60 dark:text-[#A8B69A]">
-                          {photo.size_formatted}
-                        </p>
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {pairing.deletion_queue && pairing.deletion_queue.length > 0 && (
+                <div className="mt-4 border-t border-[#E9E4D5] pt-4 dark:border-[#343B31]">
+                  <p className="mb-2 text-xs font-extrabold text-[#35452D] dark:text-[#A8B69A]">
+                    Remote Phone Deletion Queue
+                  </p>
+                  <div className="space-y-1.5">
+                    {pairing.deletion_queue.map((q) => (
+                      <div
+                        key={q.queue_id}
+                        className="flex items-center justify-between rounded-xl bg-[#F7F5EC] px-3 py-2 text-xs dark:bg-[#1E231C]"
+                      >
+                        <span className="truncate font-bold">{q.filename}</span>
+                        <span className="font-extrabold text-[#35452D] dark:text-[#A8B69A]">
+                          {q.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -357,10 +469,14 @@ export default function ConnectPhonePage({
         onBack={onBack}
         backLabel="Back"
         onContinue={
-          pairing?.photo_count > 0 ? () => onStartPhoneSmartScan(pairing.token) : undefined
+          hasAnyScanSources && onStartCombinedScan
+            ? onStartCombinedScan
+            : pairing?.photo_count > 0
+            ? () => onStartPhoneSmartScan(pairing.token)
+            : undefined
         }
         continueLabel="Start Smart Scan"
-        continueDisabled={!pairing || pairing.photo_count === 0 || isScanning}
+        continueDisabled={!hasAnyScanSources || isScanning}
       />
     </div>
   );

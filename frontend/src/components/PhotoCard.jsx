@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Trash2, Scale, Eye, ShieldCheck } from "lucide-react";
+import { Check, Trash2, Scale, Eye, ShieldCheck, Folder, Smartphone, Laptop } from "lucide-react";
 import { getImageUrl } from "../api";
 
 export function getPlainQualityLabel(blurCategory) {
@@ -93,12 +93,45 @@ export default function PhotoCard({
       {/* Simple Metadata */}
       <div className="flex flex-1 flex-col justify-between p-4">
         <div>
+          {photo.folder_path && (
+            <div
+              className="mb-1 flex items-center gap-1 truncate text-[11px] font-bold text-[#35452D] dark:text-[#A8B69A]"
+              title={photo.relative_path || photo.folder_path}
+            >
+              <Folder className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{photo.folder_path}</span>
+            </div>
+          )}
           <h4
             className="truncate text-base font-extrabold text-[#252A23] dark:text-[#F7F5EC]"
             title={photo.filename}
           >
             {photo.filename}
           </h4>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+            {photo.source_type === "phone_iphone" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
+                <Smartphone className="h-3 w-3" />
+                iPhone
+              </span>
+            ) : photo.source_type === "phone_android" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+                <Smartphone className="h-3 w-3" />
+                Android
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#E9E4D5]/90 px-2.5 py-0.5 text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]">
+                <Laptop className="h-3 w-3" />
+                Laptop
+              </span>
+            )}
+            {photo.sync_status && (
+              <span className="rounded-full bg-[#F7F5EC] px-2 py-0.5 text-[#252A23]/70 dark:bg-[#1E231C] dark:text-[#A8B69A]">
+                {photo.sync_status}
+              </span>
+            )}
+          </div>
 
           <div className="mt-2.5 flex items-center justify-between text-xs">
             <span className="font-semibold text-[#252A23]/65 dark:text-[#A8B69A]">

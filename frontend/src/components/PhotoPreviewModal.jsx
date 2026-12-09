@@ -46,6 +46,30 @@ export default function PhotoPreviewModal({ photo, onClose }) {
           </h3>
 
           <div className="mt-4 space-y-3 rounded-2xl bg-white p-4 text-sm dark:bg-[#1E231C]">
+            <div className="flex justify-between gap-2">
+              <span className="text-[#252A23]/65 dark:text-[#A8B69A]">Source</span>
+              <span className="font-extrabold">
+                {photo.source_type === "phone_iphone"
+                  ? "iPhone"
+                  : photo.source_type === "phone_android"
+                  ? "Android Phone"
+                  : "Laptop"}
+              </span>
+            </div>
+            {photo.sync_status && (
+              <div className="flex justify-between gap-2">
+                <span className="text-[#252A23]/65 dark:text-[#A8B69A]">Sync Status</span>
+                <span className="font-extrabold">{photo.sync_status}</span>
+              </div>
+            )}
+            {photo.folder_path && (
+              <div className="flex justify-between gap-2">
+                <span className="text-[#252A23]/65 dark:text-[#A8B69A]">Folder</span>
+                <span className="truncate font-extrabold" title={photo.relative_path}>
+                  {photo.folder_path}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#252A23]/65 dark:text-[#A8B69A]">File Size</span>
               <span className="font-extrabold">{photo.size_formatted}</span>

@@ -76,12 +76,22 @@ export async function checkHealth() {
  * Upload and scan photos with real multipart/form-data XHR progress tracking.
  */
 export function scanPhotosWithProgress(
-  files,
-  { blurThreshold = 100, similarityThreshold = 10, onProgress } = {}
+  items = [],
+  { blurThreshold = 100, similarityThreshold = 10, pairingTokens = [], onProgress } = {}
 ) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
-    files.forEach((file) => formData.append("files", file, file.name));
+    const relativePaths = [];
+    items.forEach((entry) => {
+      const file = entry?.file || entry;
+      const relPath = entry?.relativePath || file.webkitRelativePath || file.name;
+      formData.append("files", file, file.name);
+      relativePaths.push(relPath);
+    });
+    formData.append("relative_paths", JSON.stringify(relativePaths));
+    if (Array.isArray(pairingTokens) && pairingTokens.length > 0) {
+      formData.append("pairing_tokens", JSON.stringify(pairingTokens));
+    }
     formData.append("blur_threshold", String(blurThreshold));
     formData.append("similarity_threshold", String(similarityThreshold));
 
@@ -197,7 +207,13 @@ export async function fetchSessionById(sessionId) {
 
 export async function confirmCleanup(
   sessionId,
-  { photoIds, confirm = true, allowKeepOverride = false }
+  {
+    photoIds,
+    confirm = true,
+    allowKeepOverride = false,
+    deleteScope = "laptop_only",
+    confirmPhoneDelete = false,
+  }
 ) {
   const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/cleanup`, {
     method: "POST",
@@ -206,9 +222,16 @@ export async function confirmCleanup(
       photo_ids: photoIds,
       confirm,
       allow_keep_override: allowKeepOverride,
+      delete_scope: deleteScope,
+      confirm_phone_delete: confirmPhoneDelete,
     }),
   });
   return parseFetchJson(res, "Cleanup failed.");
+}
+
+export async function fetchDevices() {
+  const res = await fetchWithTimeout(`${API_BASE}/api/devices`, {}, 5000);
+  return parseFetchJson(res, "Could not fetch connected devices.");
 }
 
 export function getExportCsvUrl(sessionId) {
@@ -264,11 +287,18 @@ export async function getPhonePairingStatus(token, { fromPhone = false } = {}) {
 export function uploadPhonePhotosWithProgress(
   token,
   files,
-  { onProgress, onAbortReady } = {}
+  { deviceId, deviceName, onProgress, onAbortReady } = {}
 ) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
-    files.forEach((file) => formData.append("files", file, file.name));
+    const sourcePaths = [];
+    files.forEach((file) => {
+      formData.append("files", file, file.name);
+      sourcePaths.push(file.webkitRelativePath || file.name);
+    });
+    if (deviceId) formData.append("device_id", deviceId);
+    if (deviceName) formData.append("device_name", deviceName);
+    formData.append("source_paths", JSON.stringify(sourcePaths));
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_BASE}/api/phone/pair/${token}/upload`);
@@ -370,4 +400,119 @@ export async function downloadSelectedPhotosZip(sessionId, photoIds) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function userRegister({ name, email, password }) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/user/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, email, password }),
+  });
+  return parseFetchJson(res, "Account registration failed.");
+}
+
+export async function userLogin({ email, password, rememberMe = false }) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/user/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password,
+      remember_me: Boolean(rememberMe),
+    }),
+  });
+  return parseFetchJson(res, "Invalid email/username or password.");
+}
+
+export async function fetchUserMe(token) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/user/me`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-User-Token": token,
+    },
+  });
+  return parseFetchJson(res, "User session expired.");
+}
+
+export async function userLogout(token) {
+  if (!token) return { authenticated: false };
+  const res = await fetchWithTimeout(`${API_BASE}/api/user/logout`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-User-Token": token,
+    },
+  });
+  return parseFetchJson(res, "Logout failed.");
+}
+
+export async function adminLogin({ email, password, rememberMe = false }) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password,
+      remember_me: Boolean(rememberMe),
+    }),
+  });
+  return parseFetchJson(res, "Invalid admin credentials.");
+}
+
+export async function fetchAdminMe(token) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/me`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Admin-Token": token,
+    },
+  });
+  return parseFetchJson(res, "Admin session expired.");
+}
+
+export async function fetchAdminDashboard(token) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/dashboard`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Admin-Token": token,
+    },
+  });
+  return parseFetchJson(res, "Could not load Admin Dashboard data.");
+}
+
+export async function adminLogout(token) {
+  if (!token) return { authenticated: false };
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/logout`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Admin-Token": token,
+    },
+  });
+  return parseFetchJson(res, "Logout failed.");
+}
+
+export async function addAdminUser(token, { name, email, role = "Photo Reviewer" }) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/users`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify({ name, email, role }),
+  });
+  return parseFetchJson(res, "Could not add user.");
+}
+
+export async function toggleAdminUser(token, email) {
+  const res = await fetchWithTimeout(`${API_BASE}/api/admin/users/toggle`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify({ email }),
+  });
+  return parseFetchJson(res, "Could not update user status.");
 }

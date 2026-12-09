@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import {
+  FolderUp,
   Upload,
   ScanLine,
   Trash2,
@@ -10,17 +11,21 @@ import {
   Loader2,
   Images,
   Smartphone,
+  Folder,
+  Image as ImageIcon,
 } from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import PageFooterNav from "../components/PageFooterNav";
 import { getImageUrl } from "../api";
 import { formatBytes } from "../utils/photoHelpers";
-
-const ALLOWED_EXTS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"];
+import {
+  categorizeUploadedEntries,
+  collectDroppedEntries,
+} from "../utils/folderUpload";
 
 export default function ScanPhotosPage({
   queuedItems,
-  phonePairing,
+  phonePairings = {},
   onAddFiles,
   onRemoveItem,
   onRemoveAll,
@@ -34,38 +39,125 @@ export default function ScanPhotosPage({
   onBack,
   backendErrors = [],
 }) {
+  const androidPairing = phonePairings?.android || null;
+  const iphonePairing = phonePairings?.iphone || null;
+  const syncedPhones = [
+    ...(androidPairing?.photos || []).map((p) => ({
+      ...p,
+      deviceLabel: "Android",
+    })),
+    ...(iphonePairing?.photos || []).map((p) => ({
+      ...p,
+      deviceLabel: "iPhone",
+    })),
+  ];
+  const syncedPhoneBytes =
+    (androidPairing?.total_size_bytes || 0) +
+    (iphonePairing?.total_size_bytes || 0);
+  const folderInputRef = useRef(null);
   const fileInputRef = useRef(null);
-  const [warnings, setWarnings] = useState([]);
+
+  const [notices, setNotices] = useState([]);
+  const [scanSummaryMsg, setScanSummaryMsg] = useState("");
   const [isDragging, setIsDragging] = useState(false);
+  const [isReadingFolder, setIsReadingFolder] = useState(false);
 
-  const handleFilesSelected = (fileList) => {
-    const incoming = Array.from(fileList || []);
-    const nextWarnings = [];
-    const validFiles = [];
+  const processRawEntries = (rawEntries, fromFolder = false) => {
+    const { accepted, unsupportedFiles, emptyFiles, ignoredSystemCount } =
+      categorizeUploadedEntries(rawEntries);
 
-    incoming.forEach((file) => {
-      const lower = (file.name || "").toLowerCase();
-      const validExt = ALLOWED_EXTS.some((ext) => lower.endsWith(ext));
-      if (!validExt) {
-        nextWarnings.push(
-          `Skipped "${file.name}": please select JPG, JPEG, PNG, or WEBP photos.`
-        );
-        return;
-      }
-      if (file.size === 0) {
-        nextWarnings.push(`Skipped "${file.name}": file is empty.`);
-        return;
-      }
-      validFiles.push(file);
-    });
+    const nextNotices = [];
 
-    setWarnings(nextWarnings);
-    if (validFiles.length > 0) {
-      onAddFiles(validFiles);
+    if (unsupportedFiles.length > 0) {
+      const sampleNames = unsupportedFiles
+        .slice(0, 5)
+        .map((f) => f.filename)
+        .join(", ");
+      const extraCount = unsupportedFiles.length - 5;
+      nextNotices.push(
+        `Ignored ${unsupportedFiles.length} unsupported non-photo file(s): ${sampleNames}${
+          extraCount > 0 ? ` (+${extraCount} more)` : ""
+        }. Supported formats: JPG, JPEG, PNG, WEBP, HEIC, HEIF.`
+      );
+    }
+
+    if (emptyFiles.length > 0) {
+      nextNotices.push(
+        `Skipped ${emptyFiles.length} empty (0-byte) image file(s): ${emptyFiles
+          .map((f) => f.filename)
+          .slice(0, 4)
+          .join(", ")}.`
+      );
+    }
+
+    if (ignoredSystemCount > 0) {
+      nextNotices.push(
+        `Skipped ${ignoredSystemCount} hidden/system file(s) automatically.`
+      );
+    }
+
+    if (accepted.length === 0 && rawEntries.length > 0) {
+      nextNotices.unshift(
+        fromFolder
+          ? "No supported photos (JPG, JPEG, PNG, WEBP, HEIC, HEIF) were found inside the selected folder or its subfolders."
+          : "None of the selected files were supported image formats."
+      );
+    }
+
+    setNotices(nextNotices);
+
+    if (accepted.length > 0) {
+      const uniqueFolders = new Set(
+        accepted.map((a) => a.folderPath).filter(Boolean)
+      );
+      setScanSummaryMsg(
+        uniqueFolders.size > 0
+          ? `Found ${accepted.length} photo(s) across ${uniqueFolders.size} folder(s)!`
+          : `Added ${accepted.length} photo(s) ready for scanning.`
+      );
+      onAddFiles(accepted);
+    }
+  };
+
+  const handleFolderPicked = (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const rawEntries = files.map((file) => ({
+      file,
+      relativePath: file.webkitRelativePath || file.name,
+    }));
+    processRawEntries(rawEntries, true);
+  };
+
+  const handleIndividualPicked = (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const rawEntries = files.map((file) => ({
+      file,
+      relativePath: file.name,
+    }));
+    processRawEntries(rawEntries, false);
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    setIsReadingFolder(true);
+    try {
+      const rawEntries = await collectDroppedEntries(e.dataTransfer);
+      const hasFolders = rawEntries.some((entry) =>
+        (entry.relativePath || "").includes("/")
+      );
+      processRawEntries(rawEntries, hasFolders);
+    } finally {
+      setIsReadingFolder(false);
     }
   };
 
   const totalBytes = queuedItems.reduce((sum, item) => sum + item.file.size, 0);
+  const uniqueFolderCount = new Set(
+    queuedItems.map((item) => item.folderPath).filter(Boolean)
+  ).size;
 
   const friendlyScanningMessage =
     scanProgress < 35
@@ -83,90 +175,145 @@ export default function ScanPhotosPage({
     <div className="mx-auto max-w-5xl space-y-6 animate-fade-slide">
       <PageHeader
         title="Scan Photos"
-        subtitle="Upload your photos below, preview them, and click Start Smart Scan."
+        subtitle="Upload an entire folder (including subfolders), select individual photos, or drag & drop."
         onBack={onBack}
         backLabel="Back to Home"
       />
 
-      {/* Step 1: Large UPLOAD PHOTOS Button */}
+      {/* Hidden Inputs: Real Folder Picker (webkitdirectory) & Individual Photo Picker */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        webkitdirectory=""
+        directory=""
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          handleFolderPicked(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif"
+        className="hidden"
+        onChange={(e) => {
+          handleIndividualPicked(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Three Clear Input Options + Drag & Drop Box */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          handleFilesSelected(e.dataTransfer.files);
-        }}
-        className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-12 text-center transition ${
+        onDrop={handleDrop}
+        className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-10 text-center transition ${
           isDragging
-            ? "border-[#35452D] bg-[#A8B69A]/20 dark:border-[#A8B69A]"
+            ? "border-[#35452D] bg-[#A8B69A]/25 scale-[1.01] dark:border-[#A8B69A]"
             : "border-[#A8B69A] bg-white dark:border-[#3E483A] dark:bg-[#252A23]"
         }`}
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif"
-          className="hidden"
-          onChange={(e) => {
-            handleFilesSelected(e.target.files);
-            e.target.value = "";
-          }}
-        />
+        <div className="grid w-full max-w-3xl grid-cols-1 gap-3.5 sm:grid-cols-2">
+          {/* BUTTON 1: UPLOAD ENTIRE FOLDER */}
+          <button
+            type="button"
+            onClick={() => folderInputRef.current?.click()}
+            disabled={isScanning || isReadingFolder}
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-[#35452D] px-6 py-5 text-[#F7F5EC] shadow-md transition hover:-translate-y-0.5 hover:bg-[#2A3723] disabled:opacity-50 dark:bg-[#A8B69A] dark:text-[#252A23]"
+          >
+            <FolderUp className="h-7 w-7" />
+            <span className="text-base font-extrabold tracking-wide">
+              UPLOAD ENTIRE FOLDER
+            </span>
+            <span className="text-xs opacity-85">
+              Scans folder &amp; all nested subfolders
+            </span>
+          </button>
 
-        <div className="flex flex-wrap items-center justify-center gap-3">
+          {/* BUTTON 2: SELECT INDIVIDUAL PHOTOS */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={isScanning}
-            className="inline-flex items-center gap-3 rounded-2xl bg-[#35452D] px-8 py-5 text-lg font-extrabold text-[#F7F5EC] shadow-md transition hover:-translate-y-0.5 hover:bg-[#2A3723] disabled:opacity-50 dark:bg-[#A8B69A] dark:text-[#252A23]"
+            disabled={isScanning || isReadingFolder}
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-[#35452D] bg-[#E9E4D5]/70 px-6 py-5 text-[#252A23] shadow-sm transition hover:-translate-y-0.5 hover:bg-[#E9E4D5] disabled:opacity-50 dark:border-[#A8B69A] dark:bg-[#2F362C] dark:text-[#F7F5EC]"
           >
-            <Upload className="h-6 w-6" />
-            UPLOAD PHOTOS
+            <Upload className="h-7 w-7 text-[#35452D] dark:text-[#A8B69A]" />
+            <span className="text-base font-extrabold tracking-wide">
+              SELECT INDIVIDUAL PHOTOS
+            </span>
+            <span className="text-xs opacity-75">
+              Pick one or multiple photo files
+            </span>
           </button>
+        </div>
 
+        {/* BUTTON 3 / Drop Prompt + Phone Sync + Samples */}
+        <div className="mt-5 flex flex-col items-center gap-2">
+          {isReadingFolder ? (
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#35452D] dark:text-[#A8B69A]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Reading folder and collecting supported photos...
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-[#252A23]/80 dark:text-[#E9E4D5]/85">
+              Or Drag &amp; Drop Photos or Entire Folders Here
+            </p>
+          )}
+          <p className="text-xs text-[#252A23]/60 dark:text-[#E9E4D5]/65">
+            Supports JPG, JPEG, PNG, WEBP, HEIC, and HEIF • Ignores non-photo files automatically
+          </p>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           {onConnectPhone && (
             <button
               type="button"
               onClick={onConnectPhone}
               disabled={isScanning}
-              className="inline-flex items-center gap-2.5 rounded-2xl border-2 border-[#35452D] bg-[#E9E4D5]/70 px-6 py-5 text-base font-extrabold text-[#252A23] transition hover:bg-[#E9E4D5] disabled:opacity-50 dark:border-[#A8B69A] dark:bg-[#2F362C] dark:text-[#F7F5EC]"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#A8B69A] bg-[#F7F5EC] px-4 py-2 text-xs font-extrabold text-[#35452D] transition hover:bg-[#E9E4D5] disabled:opacity-50 dark:border-[#495544] dark:bg-[#1E231C] dark:text-[#A8B69A]"
             >
-              <Smartphone className="h-5 w-5 text-[#35452D] dark:text-[#A8B69A]" />
-              CONNECT MY PHONE
+              <Smartphone className="h-4 w-4" />
+              Connect My Phone (Android / iPhone)
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onLoadSamples}
+            disabled={isScanning}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#E9E4D5]/75 px-4 py-2 text-xs font-bold text-[#35452D] transition hover:bg-[#E9E4D5] disabled:opacity-50 dark:bg-[#31382E] dark:text-[#A8B69A]"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Try with 8 Sample Photos
+          </button>
         </div>
-
-        <p className="mt-3 text-xs text-[#252A23]/65 dark:text-[#E9E4D5]/70">
-          Or drag and drop multiple JPG, JPEG, PNG, WEBP, or HEIC photos into this box
-        </p>
-
-        <button
-          type="button"
-          onClick={onLoadSamples}
-          disabled={isScanning}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#E9E4D5]/75 px-4 py-2 text-xs font-bold text-[#35452D] transition hover:bg-[#E9E4D5] disabled:opacity-50 dark:bg-[#31382E] dark:text-[#A8B69A]"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Or try with 8 sample photos
-        </button>
       </div>
 
-      {/* Validation Notices */}
-      {warnings.length > 0 && (
+      {/* Discovery Message */}
+      {scanSummaryMsg && (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-[#A8B69A] bg-[#FAF8F1] px-4 py-3 text-xs font-extrabold text-[#35452D] dark:border-[#3A4336] dark:bg-[#252A23] dark:text-[#A8B69A]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{scanSummaryMsg}</span>
+        </div>
+      )}
+
+      {/* Friendly Ignored / Unsupported File Notices */}
+      {notices.length > 0 && (
         <div className="rounded-2xl border border-amber-400/50 bg-amber-50 p-4 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="flex items-center gap-2 font-bold">
             <AlertTriangle className="h-4 w-4" />
-            Some files could not be added:
+            Folder &amp; File Notes:
           </div>
           <ul className="mt-1.5 list-disc space-y-1 pl-5">
-            {warnings.map((w, i) => (
-              <li key={i}>{w}</li>
+            {notices.map((n, i) => (
+              <li key={i}>{n}</li>
             ))}
           </ul>
         </div>
@@ -176,7 +323,7 @@ export default function ScanPhotosPage({
         <div className="rounded-2xl border border-rose-400/50 bg-rose-50 p-4 text-xs text-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
           <div className="flex items-center gap-2 font-bold">
             <AlertTriangle className="h-4 w-4" />
-            Unreadable files skipped:
+            Corrupted or unreadable photos skipped during scan:
           </div>
           <ul className="mt-1.5 list-disc space-y-1 pl-5">
             {backendErrors.map((err, i) => (
@@ -189,28 +336,47 @@ export default function ScanPhotosPage({
       )}
 
       {/* Synced Phone Photos Preview Banner */}
-      {phonePairing && phonePairing.photo_count > 0 && (
+      {syncedPhones.length > 0 && (
         <div className="rounded-3xl border border-[#A8B69A] bg-[#FAF8F1] p-6 shadow-xs dark:border-[#3A4336] dark:bg-[#252A23]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E9E4D5] pb-3 dark:border-[#343B31]">
             <div className="flex items-center gap-2.5">
               <Smartphone className="h-5 w-5 text-[#35452D] dark:text-[#A8B69A]" />
               <h2 className="text-base font-extrabold">
-                Photos Synced from Phone ({phonePairing.photo_count}) •{" "}
-                {phonePairing.total_size_formatted}
+                Synced from Phone ({syncedPhones.length}) •{" "}
+                {formatBytes(syncedPhoneBytes)}
               </h2>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs font-extrabold">
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
+                Android: {androidPairing?.photo_count || 0}
+              </span>
+              <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-sky-900 dark:bg-sky-950/50 dark:text-sky-200">
+                iPhone: {iphonePairing?.photo_count || 0}
+              </span>
             </div>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6">
-            {phonePairing.photos.map((photo) => (
+            {syncedPhones.map((photo) => (
               <div
                 key={photo.id}
                 className="overflow-hidden rounded-2xl border border-[#E9E4D5] bg-white dark:border-[#343B31] dark:bg-[#1E231C]"
               >
-                <img
-                  src={getImageUrl(photo.url)}
-                  alt={photo.filename}
-                  className="h-20 w-full object-cover"
-                />
+                <div className="relative">
+                  <img
+                    src={getImageUrl(photo.url)}
+                    alt={photo.filename}
+                    className="h-20 w-full object-cover"
+                  />
+                  <span
+                    className={`absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                      photo.deviceLabel === "iPhone"
+                        ? "bg-sky-600 text-white"
+                        : "bg-emerald-600 text-white"
+                    }`}
+                  >
+                    {photo.deviceLabel}
+                  </span>
+                </div>
                 <p className="truncate p-2 text-[11px] font-bold">{photo.filename}</p>
               </div>
             ))}
@@ -218,25 +384,36 @@ export default function ScanPhotosPage({
         </div>
       )}
 
-      {/* Attractive Preview Cards & Primary START SMART SCAN Button */}
+      {/* Upload Preview Grid + Combined Size + START SMART SCAN */}
       <div className="rounded-3xl border border-[#E9E4D5] bg-white p-6 shadow-xs dark:border-[#343B31] dark:bg-[#252A23]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E9E4D5] pb-4 dark:border-[#343B31]">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Images className="h-5 w-5 text-[#35452D] dark:text-[#A8B69A]" />
             <h2 className="text-lg font-extrabold text-[#252A23] dark:text-[#F7F5EC]">
-              Uploaded Photos ({queuedItems.length})
+              Total Laptop Photos Found: {queuedItems.length}
             </h2>
             {queuedItems.length > 0 && (
-              <span className="rounded-full bg-[#E9E4D5] px-3 py-0.5 text-xs font-bold text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]">
-                {formatBytes(totalBytes)}
-              </span>
+              <>
+                <span className="rounded-full bg-[#E9E4D5] px-3 py-0.5 text-xs font-bold text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]">
+                  Total Size: {formatBytes(totalBytes)}
+                </span>
+                {uniqueFolderCount > 0 && (
+                  <span className="rounded-full bg-[#35452D]/10 px-3 py-0.5 text-xs font-bold text-[#35452D] dark:bg-[#A8B69A]/20 dark:text-[#A8B69A]">
+                    {uniqueFolderCount} folder(s)
+                  </span>
+                )}
+              </>
             )}
           </div>
 
           {queuedItems.length > 0 && (
             <button
               type="button"
-              onClick={onRemoveAll}
+              onClick={() => {
+                setNotices([]);
+                setScanSummaryMsg("");
+                onRemoveAll();
+              }}
               disabled={isScanning}
               className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 disabled:opacity-45 dark:bg-rose-950/40 dark:text-rose-300"
             >
@@ -248,7 +425,8 @@ export default function ScanPhotosPage({
 
         {queuedItems.length === 0 ? (
           <p className="py-10 text-center text-sm text-[#252A23]/65 dark:text-[#E9E4D5]/70">
-            No photos uploaded yet. Click <strong>UPLOAD PHOTOS</strong> above to select your pictures.
+            No photos added yet. Click <strong>UPLOAD ENTIRE FOLDER</strong> or{" "}
+            <strong>SELECT INDIVIDUAL PHOTOS</strong> above.
           </p>
         ) : (
           <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
@@ -257,12 +435,23 @@ export default function ScanPhotosPage({
                 key={item.key}
                 className="overflow-hidden rounded-2xl border border-[#E9E4D5] bg-[#FAF8F1] shadow-xs transition hover:shadow-md dark:border-[#343B31] dark:bg-[#1E231C]"
               >
-                <div className="relative aspect-[4/3] w-full overflow-hidden">
-                  <img
-                    src={item.previewUrl}
-                    alt={item.file.name}
-                    className="h-full w-full object-cover"
-                  />
+                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#E9E4D5]/40 dark:bg-[#151914]">
+                  {!item.previewFailed ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      onError={() => item.onPreviewError?.(item.key)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center p-2 text-center">
+                      <ImageIcon className="h-7 w-7 text-[#35452D] dark:text-[#A8B69A]" />
+                      <span className="mt-1 text-[10px] font-extrabold text-[#35452D] dark:text-[#A8B69A]">
+                        {item.isHeic ? "HEIC / HEIF Ready" : "Image Ready"}
+                      </span>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onRemoveItem(item.key)}
@@ -272,8 +461,21 @@ export default function ScanPhotosPage({
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
+
                 <div className="p-3">
-                  <p className="truncate text-xs font-extrabold text-[#252A23] dark:text-[#F7F5EC]">
+                  {item.folderPath && (
+                    <div
+                      className="mb-1 flex items-center gap-1 truncate text-[10px] font-bold text-[#35452D] dark:text-[#A8B69A]"
+                      title={item.relativePath}
+                    >
+                      <Folder className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{item.folderPath}</span>
+                    </div>
+                  )}
+                  <p
+                    className="truncate text-xs font-extrabold text-[#252A23] dark:text-[#F7F5EC]"
+                    title={item.file.name}
+                  >
                     {item.file.name}
                   </p>
                   <p className="mt-0.5 text-[11px] font-semibold text-[#252A23]/60 dark:text-[#A8B69A]">
@@ -291,7 +493,7 @@ export default function ScanPhotosPage({
             type="button"
             onClick={onStartScan}
             disabled={
-              (queuedItems.length === 0 && !(phonePairing?.photo_count > 0)) ||
+              (queuedItems.length === 0 && syncedPhones.length === 0) ||
               isScanning
             }
             className="inline-flex w-full items-center justify-center gap-3 rounded-2xl bg-[#35452D] px-8 py-5 text-lg font-extrabold text-[#F7F5EC] shadow-md transition hover:-translate-y-0.5 hover:bg-[#2A3723] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#A8B69A] dark:text-[#252A23] sm:w-auto sm:min-w-[320px]"

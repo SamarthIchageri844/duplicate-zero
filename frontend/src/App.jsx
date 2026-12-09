@@ -15,17 +15,27 @@ import PhotoCourtroomPage from "./pages/PhotoCourtroomPage";
 import CleaningHistoryPage from "./pages/CleaningHistoryPage";
 import ScanSchedulerPage from "./pages/ScanSchedulerPage";
 import SuccessPage from "./pages/SuccessPage";
+
+
+import UserLoginPage from "./pages/UserLoginPage";
 import {
+  adminLogin,
+  adminLogout,
   checkHealth,
   confirmCleanup,
   createPhonePairing,
+  fetchAdminMe,
   fetchSessionById,
   fetchSessions,
+  fetchUserMe,
   getPhonePairingStatus,
   revokePhonePairing,
   scanPhoneSyncedPhotos,
   scanPhotosWithProgress,
   scanSamplePhotos,
+  userLogin,
+  userLogout,
+  userRegister,
 } from "./api";
 import { formatBytes } from "./utils/photoHelpers";
 
@@ -46,14 +56,33 @@ export default function App() {
 }
 
 function LaptopWorkspace() {
-  const [activePage, setActivePage] = useState("home");
+  const [adminToken, setAdminToken] = useState(
+    () =>
+      localStorage.getItem("dz_admin_token") ||
+      sessionStorage.getItem("dz_admin_session") ||
+      ""
+  );
+
+  const [userToken, setUserToken] = useState(
+    () =>
+      localStorage.getItem("dz_user_token") ||
+      sessionStorage.getItem("dz_user_session") ||
+      ""
+  );
+  const [userProfile, setUserProfile] = useState(null);
+  const [userAuthChecking, setUserAuthChecking] = useState(Boolean(userToken));
+
+  const [activePage, setActivePage] = useState("user_login");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(
     () => localStorage.getItem("dz_theme") === "dark"
   );
 
   const [queuedItems, setQueuedItems] = useState([]);
-  const [phonePairing, setPhonePairing] = useState(null);
+  const [phonePairings, setPhonePairings] = useState({
+    android: null,
+    iphone: null,
+  });
   const [pairError, setPairError] = useState("");
   const [isCreatingPair, setIsCreatingPair] = useState(false);
 
@@ -108,6 +137,64 @@ function LaptopWorkspace() {
     refreshBackendAndHistory();
   }, [refreshBackendAndHistory]);
 
+
+  useEffect(() => {
+    let active = true;
+    if (!userToken) {
+      setUserAuthChecking(false);
+      setUserProfile(null);
+      return;
+    }
+    setUserAuthChecking(true);
+    fetchUserMe(userToken)
+      .then((res) => {
+        if (!active) return;
+        setUserProfile(res.user);
+      })
+      .catch(() => {
+        if (!active) return;
+        localStorage.removeItem("dz_user_token");
+        sessionStorage.removeItem("dz_user_session");
+        setUserToken("");
+        setUserProfile(null);
+      })
+      .finally(() => {
+        if (active) setUserAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userToken]);
+
+
+
+  const handleUserLoginSuccess = (loginData, rememberMe) => {
+    const token = loginData.token;
+    if (rememberMe) {
+      localStorage.setItem("dz_user_token", token);
+      sessionStorage.removeItem("dz_user_session");
+    } else {
+      sessionStorage.setItem("dz_user_session", token);
+      localStorage.removeItem("dz_user_token");
+    }
+    setUserToken(token);
+    setUserProfile(loginData.user);
+    setActivePage("home");
+  };
+
+  const handleUserLogout = async () => {
+    try {
+      await userLogout(userToken);
+    } catch {
+      // Clear local session regardless of network state
+    }
+    localStorage.removeItem("dz_user_token");
+    sessionStorage.removeItem("dz_user_session");
+    setUserToken("");
+    setUserProfile(null);
+    setActivePage("user_login");
+  };
+
   const getRecommendedCleanIds = (scanData) => {
     const ids = new Set();
     (scanData.exact_groups || []).forEach((group) => {
@@ -138,13 +225,16 @@ function LaptopWorkspace() {
     [refreshBackendAndHistory]
   );
 
-  // Phone Sync handlers
+  // Phone Sync handlers (supports simultaneous Android + iPhone pairings)
   const handleCreatePhonePairing = async (deviceType = "android") => {
     setIsCreatingPair(true);
     setPairError("");
     try {
       const data = await createPhonePairing(deviceType);
-      setPhonePairing(data);
+      setPhonePairings((prev) => ({
+        ...prev,
+        [deviceType === "iphone" ? "iphone" : "android"]: data,
+      }));
       setBackendOnline(true);
     } catch (err) {
       setPairError(err.message || "Could not create QR pairing link.");
@@ -162,15 +252,17 @@ function LaptopWorkspace() {
     async (token) => {
       try {
         const updated = await getPhonePairingStatus(token);
-        setPhonePairing((prev) => {
-          if (prev && updated.photo_count > prev.photo_count) {
+        const slot = updated.device_type === "iphone" ? "iphone" : "android";
+        setPhonePairings((prev) => {
+          const existing = prev[slot];
+          if (existing && updated.photo_count > existing.photo_count) {
             notify({
               type: "success",
-              title: "Photos Received from Phone!",
+              title: `Photos Received from ${slot === "iphone" ? "iPhone" : "Android"}!`,
               message: `${updated.photo_count} photo(s) now synced to your laptop.`,
             });
           }
-          return updated;
+          return { ...prev, [slot]: updated };
         });
       } catch {
         // Ignore transient poll errors; expired sessions handled on explicit action
@@ -185,7 +277,10 @@ function LaptopWorkspace() {
     } catch {
       // Ignore if already expired
     }
-    setPhonePairing(null);
+    setPhonePairings((prev) => ({
+      android: prev.android?.token === token ? null : prev.android,
+      iphone: prev.iphone?.token === token ? null : prev.iphone,
+    }));
     notify({
       type: "info",
       title: "Phone Disconnected",
@@ -221,12 +316,32 @@ function LaptopWorkspace() {
     }
   };
 
-  const handleAddFiles = (files) => {
-    const mapped = files.map((file) => ({
-      key: `${file.name}-${file.size}-${file.lastModified}-${Math.random()}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-    }));
+  const handleMarkPreviewError = useCallback((key) => {
+    setQueuedItems((prev) =>
+      prev.map((item) =>
+        item.key === key ? { ...item, previewFailed: true } : item
+      )
+    );
+  }, []);
+
+  const handleAddFiles = (entries) => {
+    const mapped = entries.map((entry) => {
+      const file = entry?.file || entry;
+      const relativePath =
+        entry?.relativePath || file.webkitRelativePath || file.name;
+      const folderPath = entry?.folderPath || "";
+      const isHeic = Boolean(entry?.isHeic);
+      return {
+        key: `${relativePath}-${file.size}-${file.lastModified}-${Math.random()}`,
+        file,
+        relativePath,
+        folderPath,
+        isHeic,
+        previewFailed: false,
+        onPreviewError: handleMarkPreviewError,
+        previewUrl: URL.createObjectURL(file),
+      };
+    });
     setQueuedItems((prev) => [...prev, ...mapped]);
   };
 
@@ -245,13 +360,11 @@ function LaptopWorkspace() {
   };
 
   const handleStartSmartScan = async () => {
-    // If laptop queue is empty but phone photos are synced, scan phone photos!
-    if (queuedItems.length === 0 && phonePairing?.photo_count > 0) {
-      await handleStartPhoneSmartScan(phonePairing.token);
-      return;
-    }
+    const activeTokens = [phonePairings.android, phonePairings.iphone]
+      .filter((p) => p && p.photo_count > 0)
+      .map((p) => p.token);
 
-    if (queuedItems.length === 0) {
+    if (queuedItems.length === 0 && activeTokens.length === 0) {
       setActivePage("scan");
       notify({
         type: "info",
@@ -268,18 +381,23 @@ function LaptopWorkspace() {
 
     try {
       const data = await scanPhotosWithProgress(
-        queuedItems.map((item) => item.file),
+        queuedItems.map((item) => ({
+          file: item.file,
+          relativePath: item.relativePath,
+        })),
         {
           blurThreshold: DEFAULT_BLUR_THRESHOLD,
           similarityThreshold: DEFAULT_SIMILARITY_THRESHOLD,
+          pairingTokens: activeTokens,
           onProgress: setScanProgress,
         }
       );
       applyNewSession(data);
+      const src = data.stats?.source_counts || {};
       notify({
         type: "success",
         title: "Scan Finished!",
-        message: `Checked ${data.stats.total_photos} photo(s). Click Continue to Results to review.`,
+        message: `Checked ${data.stats.total_photos} photo(s) (${src.laptop || 0} Laptop, ${src.android || 0} Android, ${src.iphone || 0} iPhone). Click Continue to Results.`,
       });
     } catch (err) {
       setBackendErrors(err.details || []);
@@ -351,6 +469,39 @@ function LaptopWorkspace() {
     });
   };
 
+  const handleSelectAllBySource = (sourceKey) => {
+    if (!session) return;
+    const matching = session.photos.filter((p) => {
+      const st = p.source_type || "laptop";
+      if (sourceKey === "laptop") return st === "laptop" || st === "sample";
+      return st === sourceKey;
+    });
+    const nextIds = Array.from(
+      new Set([...selectedIds, ...matching.map((p) => p.id)])
+    );
+    setSelectedIds(nextIds);
+    const label =
+      sourceKey === "phone_android"
+        ? "Android"
+        : sourceKey === "phone_iphone"
+        ? "iPhone"
+        : "Laptop";
+    notify({
+      type: "info",
+      title: `${label} Photos Selected`,
+      message: `Selected all ${matching.length} ${label} photo(s) for cleanup review.`,
+    });
+  };
+
+  const handleDeselectAll = () => {
+    setSelectedIds([]);
+    notify({
+      type: "info",
+      title: "Selection Cleared",
+      message: "Deselected all photos.",
+    });
+  };
+
   const handleComparePhoto = (photo) => {
     const pid = photo.photo_id || photo.id;
     setCourtroomPhotoId(pid);
@@ -376,7 +527,11 @@ function LaptopWorkspace() {
     }
   };
 
-  const handleConfirmedDelete = async (allowKeepOverride = false) => {
+  const handleConfirmedDelete = async ({
+    allowKeepOverride = false,
+    deleteScope = "laptop_only",
+    confirmPhoneDelete = false,
+  } = {}) => {
     if (!session || selectedIds.length === 0) return;
     setIsDeleting(true);
     try {
@@ -384,17 +539,22 @@ function LaptopWorkspace() {
         photoIds: selectedIds,
         confirm: true,
         allowKeepOverride,
+        deleteScope,
+        confirmPhoneDelete,
       });
       setSession(result.session);
       setSelectedIds([]);
       setConfirmOpen(false);
       setLastCleanupResult(result);
       setActivePage("success");
+      [phonePairings.android?.token, phonePairings.iphone?.token]
+        .filter(Boolean)
+        .forEach((tk) => handleRefreshPhonePairing(tk));
       refreshBackendAndHistory();
       notify({
         type: "success",
         title: "Cleanup Complete!",
-        message: `Removed ${result.deleted_count} photo(s) and recovered ${result.freed_formatted}.`,
+        message: `Removed ${result.deleted_count} laptop copy/copies and recovered ${result.freed_formatted}.`,
       });
     } catch (err) {
       notify({
@@ -427,33 +587,275 @@ function LaptopWorkspace() {
       session.stats.blurry_photos
     : 0;
 
-  return (
-    <div className="min-h-screen bg-[#F7F5EC] text-[#252A23] dark:bg-[#1A1E18] dark:text-[#F7F5EC]">
-      <AppNav
-        activePage={activePage}
-        journeyStep={getJourneyStep()}
-        onNavigate={setActivePage}
-        badges={{
-          queued: queuedItems.length,
-          phonePhotos: phonePairing?.photo_count || 0,
-          issues: issuesCount,
-          history: historySessions.length,
-        }}
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
-        mobileOpen={mobileOpen}
-        onOpenMobile={() => setMobileOpen(true)}
-        onCloseMobile={() => setMobileOpen(false)}
-        backendOnline={backendOnline}
-        onRecheckBackend={refreshBackendAndHistory}
-      />
+  const totalPhonePhotosCount =
+    (phonePairings.android?.photo_count || 0) +
+    (phonePairings.iphone?.photo_count || 0);
 
-      <main className="min-h-[calc(100vh-4rem)] p-4 sm:p-8 lg:pl-[19.5rem]">
+
+  if (userAuthChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F5E9] text-sm font-semibold text-[#526344]">
+        Verifying user session…
+      </div>
+    );
+  }
+
+
+  // If neither user nor admin is authenticated, render the User Login / Account Creation page.
+  if (!userToken || !userProfile) {
+    return (
+      <UserLoginPage
+        onLoginSubmit={userLogin}
+        onRegisterSubmit={userRegister}
+        onLoginSuccess={handleUserLoginSuccess}
+      />
+    );
+  }
+
+  // User (photo library) session takes the app gateway.
+  if (userToken && userProfile) {
+    return (
+      <div className="min-h-screen bg-[#F7F5EC] text-[#252A23] dark:bg-[#1A1E18] dark:text-[#F7F5EC]">
+        <AppNav
+          activePage={activePage}
+          journeyStep={getJourneyStep()}
+          onNavigate={setActivePage}
+          badges={{
+            queued: queuedItems.length,
+            phonePhotos: totalPhonePhotosCount,
+            issues: issuesCount,
+            history: historySessions.length,
+          }}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+          mobileOpen={mobileOpen}
+          onOpenMobile={() => setMobileOpen(true)}
+          onCloseMobile={() => setMobileOpen(false)}
+          backendOnline={backendOnline}
+          onRecheckBackend={refreshBackendAndHistory}
+          adminProfile={userProfile}
+          onLogout={handleUserLogout}
+          userProfile={userProfile}
+          isAdmin={false}
+        />
+
+        <main className="min-h-[calc(100vh-4rem)] p-4 sm:p-8 lg:pl-[19.5rem]">
+          {activePage === "user_login" && (
+            <UserLoginPage
+              onLoginSubmit={userLogin}
+              onRegisterSubmit={userRegister}
+              onLoginSuccess={handleUserLoginSuccess}
+            />
+          )}
+
+          {activePage === "home" && (
+            <HomePage
+              session={session}
+              queuedCount={queuedItems.length}
+              phonePhotoCount={totalPhonePhotosCount}
+              onUploadMyPhotos={() => setActivePage("scan")}
+              onConnectPhone={() => setActivePage("phone")}
+              onStartSmartScan={handleStartSmartScan}
+              onViewMyResults={() => setActivePage("results")}
+              onLoadSamples={handleLoadSamples}
+              loadingSamples={loadingSamples}
+            />
+          )}
+
+          {activePage === "scan" && (
+            <ScanPhotosPage
+              queuedItems={queuedItems}
+              phonePairings={phonePairings}
+              onAddFiles={handleAddFiles}
+              onRemoveItem={handleRemoveQueuedItem}
+              onRemoveAll={handleRemoveAllQueued}
+              onStartScan={handleStartSmartScan}
+              onLoadSamples={handleLoadSamples}
+              onConnectPhone={() => setActivePage("phone")}
+              isScanning={isScanning}
+              scanProgress={scanProgress}
+              session={session}
+              onContinueToResults={() => setActivePage("results")}
+              onBack={() => setActivePage("home")}
+              backendErrors={backendErrors}
+            />
+          )}
+
+          {activePage === "phone" && (
+            <ConnectPhonePage
+              pairings={phonePairings}
+              queuedLaptopCount={queuedItems.length}
+              pairError={pairError}
+              onCreatePairing={handleCreatePhonePairing}
+              onRefreshPairing={handleRefreshPhonePairing}
+              onDisconnectPairing={handleDisconnectPhonePairing}
+              onStartPhoneSmartScan={handleStartPhoneSmartScan}
+              onStartCombinedScan={handleStartSmartScan}
+              isCreatingPair={isCreatingPair}
+              isScanning={isScanning}
+              onBack={() => setActivePage("home")}
+              onNotify={notify}
+            />
+          )}
+
+          {activePage === "results" && (
+            <ResultsPage
+              session={session}
+              selectedIds={selectedIds}
+              onKeepPhoto={handleKeepPhoto}
+              onSelectForDeletion={handleSelectForDeletion}
+              onComparePhoto={handleComparePhoto}
+              onViewDetails={setPreviewPhoto}
+              onGoToCleanup={() => setConfirmOpen(true)}
+              onGoToScan={() => setActivePage("scan")}
+              onBack={() => setActivePage("scan")}
+            />
+          )}
+
+          {activePage === "autopsy" && (
+            <StorageAutopsyPage
+              session={session}
+              onGoToUpload={() => setActivePage("scan")}
+              onGoToSelection={() => setActivePage("selection")}
+              onBack={() => setActivePage(session ? "results" : "home")}
+            />
+          )}
+
+          {activePage === "selection" && (
+            <SmartSelectionPage
+              session={session}
+              selectedIds={selectedIds}
+              onFindPhotosToClean={handleFindPhotosToClean}
+              onSelectBySource={handleSelectAllBySource}
+              onDeselectAll={handleDeselectAll}
+              onKeepPhoto={handleKeepPhoto}
+              onSelectForDeletion={handleSelectForDeletion}
+              onComparePhoto={handleComparePhoto}
+              onViewDetails={setPreviewPhoto}
+              onOpenCleanupConfirm={() => setConfirmOpen(true)}
+              onGoToUpload={() => setActivePage("scan")}
+              onBack={() => setActivePage(session ? "results" : "home")}
+            />
+          )}
+
+          {activePage === "ranking" && (
+            <BestShotRankingPage
+              session={session}
+              selectedIds={selectedIds}
+              onKeepPhoto={handleKeepPhoto}
+              onSelectForDeletion={handleSelectForDeletion}
+              onComparePhoto={handleComparePhoto}
+              onViewDetails={setPreviewPhoto}
+              onGoToUpload={() => setActivePage("scan")}
+              onContinueToCourtroom={() => setActivePage("courtroom")}
+              onBack={() => setActivePage(session ? "selection" : "home")}
+            />
+          )}
+
+          {activePage === "courtroom" && (
+            <PhotoCourtroomPage
+              session={session}
+              initialPhotoId={courtroomPhotoId}
+              selectedIds={selectedIds}
+              onKeepPhoto={handleKeepPhoto}
+              onSelectForDeletion={handleSelectForDeletion}
+              onGoToUpload={() => setActivePage("scan")}
+              onContinueToCleanup={() => setConfirmOpen(true)}
+              onBack={() => setActivePage(session ? "results" : "home")}
+            />
+          )}
+
+          {activePage === "history" && (
+            <CleaningHistoryPage
+              sessions={historySessions}
+              activeSessionId={session?.session_id}
+              onRefreshHistory={refreshBackendAndHistory}
+              onOpenSession={handleOpenHistorySession}
+              onGoToUpload={() => setActivePage("scan")}
+              onContinueToScheduler={() => setActivePage("scheduler")}
+              onBack={() => setActivePage("home")}
+            />
+          )}
+
+          {activePage === "scheduler" && (
+            <ScanSchedulerPage
+              onBack={() => setActivePage("home")}
+              onContinueToScan={() => setActivePage("scan")}
+              onNotify={notify}
+            />
+          )}
+
+          {activePage === "success" && (
+            <SuccessPage
+              cleanupResult={lastCleanupResult}
+              onGoHome={() => setActivePage("home")}
+              onBackToReview={() => setActivePage("results")}
+              onGoToHistory={() => setActivePage("history")}
+            />
+          )}
+        </main>
+
+        <PhotoPreviewModal
+          photo={previewPhoto}
+          onClose={() => setPreviewPhoto(null)}
+        />
+
+        <ConfirmCleanupModal
+          isOpen={confirmOpen}
+          selectedPhotos={selectedPhotosForModal}
+          totalSelectedFormatted={formatBytes(selectedBytes)}
+          phonePairings={phonePairings}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={handleConfirmedDelete}
+          isDeleting={isDeleting}
+        />
+
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+      </div>
+    );
+  }
+
+  // Admin (system administrator) session.
+  if (adminToken && adminProfile) {
+    return (
+      <div className="min-h-screen bg-[#F7F5EC] text-[#252A23] dark:bg-[#1A1E18] dark:text-[#F7F5EC]">
+        <AppNav
+          activePage={activePage}
+          journeyStep={getJourneyStep()}
+          onNavigate={setActivePage}
+          badges={{
+            queued: queuedItems.length,
+            phonePhotos: totalPhonePhotosCount,
+            issues: issuesCount,
+            history: historySessions.length,
+          }}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+          mobileOpen={mobileOpen}
+          onOpenMobile={() => setMobileOpen(true)}
+          onCloseMobile={() => setMobileOpen(false)}
+          backendOnline={backendOnline}
+          onRecheckBackend={refreshBackendAndHistory}
+          adminProfile={adminProfile}
+          onLogout={handleAdminLogout}
+        />
+
+        <main className="min-h-[calc(100vh-4rem)] p-4 sm:p-8 lg:pl-[19.5rem]">
+          {activePage === "admin" && (
+            <AdminDashboardPage
+              adminToken={adminToken}
+              adminProfile={adminProfile}
+              onLogout={handleAdminLogout}
+              onGoToScan={() => setActivePage("scan")}
+              onBack={() => setActivePage("home")}
+            />
+          )}
+
         {activePage === "home" && (
           <HomePage
             session={session}
             queuedCount={queuedItems.length}
-            phonePhotoCount={phonePairing?.photo_count || 0}
+            phonePhotoCount={totalPhonePhotosCount}
             onUploadMyPhotos={() => setActivePage("scan")}
             onConnectPhone={() => setActivePage("phone")}
             onStartSmartScan={handleStartSmartScan}
@@ -466,7 +868,7 @@ function LaptopWorkspace() {
         {activePage === "scan" && (
           <ScanPhotosPage
             queuedItems={queuedItems}
-            phonePairing={phonePairing}
+            phonePairings={phonePairings}
             onAddFiles={handleAddFiles}
             onRemoveItem={handleRemoveQueuedItem}
             onRemoveAll={handleRemoveAllQueued}
@@ -484,12 +886,14 @@ function LaptopWorkspace() {
 
         {activePage === "phone" && (
           <ConnectPhonePage
-            pairing={phonePairing}
+            pairings={phonePairings}
+            queuedLaptopCount={queuedItems.length}
             pairError={pairError}
             onCreatePairing={handleCreatePhonePairing}
             onRefreshPairing={handleRefreshPhonePairing}
             onDisconnectPairing={handleDisconnectPhonePairing}
             onStartPhoneSmartScan={handleStartPhoneSmartScan}
+            onStartCombinedScan={handleStartSmartScan}
             isCreatingPair={isCreatingPair}
             isScanning={isScanning}
             onBack={() => setActivePage("home")}
@@ -525,6 +929,8 @@ function LaptopWorkspace() {
             session={session}
             selectedIds={selectedIds}
             onFindPhotosToClean={handleFindPhotosToClean}
+            onSelectBySource={handleSelectAllBySource}
+            onDeselectAll={handleDeselectAll}
             onKeepPhoto={handleKeepPhoto}
             onSelectForDeletion={handleSelectForDeletion}
             onComparePhoto={handleComparePhoto}
@@ -601,6 +1007,7 @@ function LaptopWorkspace() {
         isOpen={confirmOpen}
         selectedPhotos={selectedPhotosForModal}
         totalSelectedFormatted={formatBytes(selectedBytes)}
+        phonePairings={phonePairings}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={handleConfirmedDelete}
         isDeleting={isDeleting}
@@ -609,4 +1016,6 @@ function LaptopWorkspace() {
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
+}
+
 }

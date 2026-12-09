@@ -52,6 +52,33 @@ def sanitize_filename(filename: str) -> str:
     return cleaned or "untitled.jpg"
 
 
+def sanitize_relative_path(raw_path: str | None, fallback_filename: str) -> tuple[str, str]:
+    """
+    Sanitize a browser-provided relative folder path (e.g. 'My Photos/Birthday/img.jpg')
+    while stripping any directory traversal segments.
+
+    Returns:
+        (relative_path, folder_path)
+    """
+    source = (raw_path or fallback_filename or "untitled.jpg").replace("\\", "/")
+    parts = []
+    for seg in source.split("/"):
+        seg = seg.strip()
+        if not seg or seg in {".", ".."}:
+            continue
+        cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", seg)
+        if cleaned:
+            parts.append(cleaned)
+
+    if not parts:
+        safe_base = sanitize_filename(fallback_filename)
+        return safe_base, ""
+
+    rel_path = "/".join(parts)
+    folder_path = "/".join(parts[:-1]) if len(parts) > 1 else ""
+    return rel_path, folder_path
+
+
 def format_bytes(size_bytes: int) -> str:
     """Convert raw byte count into a human-readable string."""
     if size_bytes < 1024:

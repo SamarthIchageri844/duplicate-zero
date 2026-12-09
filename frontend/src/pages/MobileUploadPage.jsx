@@ -142,11 +142,19 @@ export default function MobileUploadPage({ token, deviceHint = "android" }) {
     setUploadError("");
     setUploadSuccess(null);
 
+    let mobileDeviceId = localStorage.getItem("dz_mobile_device_id");
+    if (!mobileDeviceId) {
+      mobileDeviceId = `mob_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem("dz_mobile_device_id", mobileDeviceId);
+    }
+
     try {
       const result = await uploadPhonePhotosWithProgress(
         token,
         selectedItems.map((item) => item.file),
         {
+          deviceId: mobileDeviceId,
+          deviceName: isIphone ? "iPhone Safari" : "Android Chrome",
           onProgress: setUploadProgress,
           onAbortReady: (abortFn) => {
             abortRef.current = abortFn;
@@ -156,7 +164,8 @@ export default function MobileUploadPage({ token, deviceHint = "android" }) {
 
       setPairingStatus(result);
       setUploadSuccess({
-        count: result.newly_added_count || selectedItems.length,
+        count: result.newly_added_count ?? selectedItems.length,
+        skippedTombstoned: result.skipped_tombstoned_now || 0,
         totalLaptopCount: result.photo_count,
         errors: result.errors || [],
       });
@@ -280,6 +289,11 @@ export default function MobileUploadPage({ token, deviceHint = "android" }) {
                 <p className="mt-1 text-xs opacity-90">
                   Your laptop now shows {uploadSuccess.totalLaptopCount} synced photo(s). Look at
                   your laptop screen and click <strong>START SMART SCAN</strong>.
+                  {uploadSuccess.skippedTombstoned > 0 && (
+                    <span className="mt-1 block opacity-85">
+                      ({uploadSuccess.skippedTombstoned} previously deleted photo(s) were skipped automatically.)
+                    </span>
+                  )}
                 </p>
               </div>
             </div>

@@ -83,8 +83,35 @@ export default function CleaningHistoryPage({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-[#E9E4D5] px-3 py-1 text-xs font-extrabold text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]">
-                      {item.source === "samples" ? "Sample Photos Scan" : "My Photo Scan"}
+                      {item.source === "samples"
+                        ? "Sample Photos Scan"
+                        : item.source === "mixed"
+                        ? "Laptop + Phone Mixed Scan"
+                        : item.source === "phone_android"
+                        ? "Android Phone Scan"
+                        : item.source === "phone_iphone"
+                        ? "iPhone Scan"
+                        : "My Photo Scan"}
                     </span>
+                    {s.initial_source_counts && (
+                      <>
+                        {s.initial_source_counts.laptop > 0 && (
+                          <span className="rounded-full bg-[#FAF8F1] px-2.5 py-0.5 text-[11px] font-bold text-[#35452D] ring-1 ring-[#E9E4D5] dark:bg-[#1E231C] dark:text-[#A8B69A] dark:ring-[#343B31]">
+                            Laptop: {s.initial_source_counts.laptop}
+                          </span>
+                        )}
+                        {s.initial_source_counts.android > 0 && (
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                            Android: {s.initial_source_counts.android}
+                          </span>
+                        )}
+                        {s.initial_source_counts.iphone > 0 && (
+                          <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                            iPhone: {s.initial_source_counts.iphone}
+                          </span>
+                        )}
+                      </>
+                    )}
                     {isCurrent && (
                       <span className="rounded-full bg-[#35452D] px-3 py-1 text-xs font-extrabold text-[#F7F5EC] dark:bg-[#A8B69A] dark:text-[#252A23]">
                         Currently Open

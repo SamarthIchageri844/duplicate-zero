@@ -224,7 +224,24 @@ export default function PhotoCourtroomPage({
             </div>
 
             <div className="space-y-2 p-5 text-sm">
-              <h3 className="truncate text-base font-extrabold">{photo.filename}</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="truncate text-base font-extrabold">{photo.filename}</h3>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    photo.source_type === "phone_iphone"
+                      ? "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200"
+                      : photo.source_type === "phone_android"
+                      ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                      : "bg-[#E9E4D5] text-[#35452D] dark:bg-[#31382E] dark:text-[#A8B69A]"
+                  }`}
+                >
+                  {photo.source_type === "phone_iphone"
+                    ? "iPhone"
+                    : photo.source_type === "phone_android"
+                    ? "Android"
+                    : "Laptop"}
+                </span>
+              </div>
               <div className="flex justify-between text-xs">
                 <span className="text-[#252A23]/65 dark:text-[#A8B69A]">File Size</span>
                 <span className="font-bold">{photo.size_formatted}</span>

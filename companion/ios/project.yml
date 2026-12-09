@@ -1,0 +1,17 @@
+name: DuplicateZeroIOS
+options:
+  bundleIdPrefix: com.duplicatezero
+targets:
+  DuplicateZeroIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DuplicateZeroIOS
+    info:
+      path: DuplicateZeroIOS/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.duplicatezero.ios.companion
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
