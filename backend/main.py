@@ -1814,3 +1814,18 @@ def serve_spa_fallback(full_path: str):
         status_code=404,
         detail="Frontend build not found. Run Vite dev server or npm run build in frontend/.",
     )
+
+# Keep-alive background thread to prevent Render free tier from sleeping
+import threading
+import time
+import urllib.request
+
+def _keep_alive_worker():
+    while True:
+        try:
+            time.sleep(240) # ping every 4 minutes
+            urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=5)
+        except Exception:
+            pass
+
+threading.Thread(target=_keep_alive_worker, daemon=True).start()
